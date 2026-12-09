@@ -14,6 +14,7 @@ const path = require("path");
 const fs = require("fs");
 const { spawn } = require("child_process");
 const { makeTrimmedModel } = require("./stlPieces");
+const { offsetTrimline, pointsToCsv } = require("./trimlineOffset");
 
 const app = express();
 
@@ -69,6 +70,12 @@ const TRIM_MODEL_FILE = /^trimmodel\.stl$/i;
 
 // when an edited trimline is saved, the exe's original Trimline.csv is copied once into this sub-folder
 const BACKUP_DIR_NAME = "Original";
+
+// the distances (mm) the trimline can be moved onto the gum (the box next to Generate Trimline)
+const TRIM_OFFSETS = [1, 2, 3, 4, 5];
+// false = the box is shown, but the exe's own trimline is used unchanged (until the new exe comes).
+// Set to true to move the line onto the gum again.
+const APPLY_TRIM_OFFSET = false;
 
 // =====================================================================
 
@@ -392,7 +399,40 @@ async function runClean() {
 app.post("/api/clean-model", (req, res) => startJob(res, "Clean Mesh", runClean));
 
 // ---------------- Generate Trimline: segmenter for each jaw, then GenerateTrimline once ----------------
-async function runTrimline() {
+// Moves the trimline of one jaw `mm` onto the gum. Always starts from the exe's own line
+// (kept in Original\Trimline.csv), so choosing another mm never adds up.
+// The moved line goes into the exe's Trimline.csv (Trim Model uses it) and the data folder.
+function applyTrimOffset(jaw, mm) {
+  const found = findNewestFile(jawPaths(jaw).jawDir, TRIMLINE_FILE);
+  if (!found) throw new Error(`No trimline for ${jaw} jaw. Please run Generate Trimline first.`);
+  const backupDir = path.join(path.dirname(found), BACKUP_DIR_NAME);
+  const backupPath = path.join(backupDir, path.basename(found));
+  if (!fs.existsSync(backupPath)) {
+    fs.mkdirSync(backupDir, { recursive: true });
+    fs.copyFileSync(found, backupPath);
+  }
+  if (!APPLY_TRIM_OFFSET) {
+    // the line is left as it is (the exe's own line, plus any points you dragged)
+    console.log(`[Trimline] ${jaw}: line not moved (moving onto the gum is switched off)`);
+    return dataUrl(dataPaths(jaw).trimline);
+  }
+  const started = Date.now();
+  const result = offsetTrimline(jawPaths(jaw).inputFile, backupPath, jaw, mm);
+  const csv = pointsToCsv(result.points);
+  fs.writeFileSync(found, csv);
+  const data = dataPaths(jaw);
+  fs.writeFileSync(data.trimline, csv);
+  fs.rmSync(data.trimModel, { force: true }); // the trim model was made from the old line
+  console.log(`[Trimline] ${jaw}: moved ${mm} mm onto the gum (${result.points.length} points, ${Date.now() - started} ms) ${result.note}`);
+  return dataUrl(data.trimline);
+}
+
+function readOffset(req) {
+  const mm = Number((req.body || {}).offsetMm);
+  return TRIM_OFFSETS.includes(mm) ? mm : TRIM_OFFSETS[0];
+}
+
+async function runTrimline(mm) {
   checkUploaded();
   for (const jaw of JAWS) {
     if (!fs.existsSync(dataPaths(jaw).clean)) throw new Error("Please run Clean Mesh first");
@@ -443,10 +483,29 @@ async function runTrimline() {
     files[jaw] = dataUrl(data.trimline);
   }
   if (failure) console.warn("[GenerateTrimline] the exe reported a failure, but Trimline.csv exists, so it is accepted.");
+
+  // move each line the chosen mm onto the gum
+  job.label = `Moving trimline ${mm} mm onto the gum...`;
+  for (const jaw of JAWS) files[jaw] = applyTrimOffset(jaw, mm);
   return files; // { upper: "/data/upper/Trimline.csv", lower: ... }
 }
 
-app.post("/api/generate-trimline", (req, res) => startJob(res, "Generate Trimline", runTrimline));
+app.post("/api/generate-trimline", (req, res) => {
+  const mm = readOffset(req);
+  startJob(res, "Generate Trimline", () => runTrimline(mm));
+});
+
+// another mm chosen after the trimline was made: move the exe's line again
+app.post("/api/trimline-offset", (req, res) => {
+  const mm = readOffset(req);
+  startJob(res, "Trimline offset", async () => {
+    checkUploaded();
+    job.label = `Moving trimline ${mm} mm onto the gum...`;
+    const files = {};
+    for (const jaw of JAWS) files[jaw] = applyTrimOffset(jaw, mm);
+    return files;
+  });
+});
 
 // ---------------- Trim Model ----------------
 async function runTrimModel() {
@@ -467,15 +526,15 @@ async function runTrimModel() {
     console.log(`[TrimModel] ${jaw}: trimmed model is ${found}`);
 
     // save it: D:\OrthoCleanerData\upper\TrimModel.stl
-    // The exe's file still holds the gum strip beyond the trimline, so it is cut away along
-    // the trimline (stlPieces.js) before saving and showing. The exe's own file is not changed.
+    // The exe's file still holds the gum strip that was cut off (joined to the model in places),
+    // so it is removed (stlPieces.js) before saving and showing. The exe's own file is not changed.
     const data = dataPaths(jaw);
     const trimlineFile = findNewestFile(jawPaths(jaw).jawDir, TRIMLINE_FILE);
     const info = makeTrimmedModel(found, trimlineFile, jaw, data.trimModel);
     copyRunFiles(jaw, before[jaw], [TRIM_MODEL_NAME]); // any other file the exe wrote
     console.log(
-      `[TrimModel] ${jaw}: ${info.total} triangles in the exe's file; ${info.cut} beyond the trimline removed, ` +
-        `${info.crumbs} loose ones removed, ${info.kept} kept. ${info.note}`
+      `[TrimModel] ${jaw}: ${info.total} triangles in the exe's file; cut-away strip removed ` +
+        `(${info.removed} triangles), ${info.kept} kept ${info.note}`
     );
     files[jaw] = dataUrl(data.trimModel);
   }
@@ -541,4 +600,4 @@ app.use((err, req, res, next) => {
   res.status(400).json({ message: err.message });
 });
 
-app.listen(PORT, () => console.log(`OrthoCleaner backend running on http://localhost:${PORT}  (version 8 Dec: trimline cut + tooth csv files)`));
+app.listen(PORT, () => console.log(`OrthoCleaner backend running on http://localhost:${PORT}  (version 9 Dec b: mm box shown, exe trimline used)`));

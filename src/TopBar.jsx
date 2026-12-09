@@ -4,6 +4,7 @@ import { VIEW_ICONS } from "./viewIcons.jsx";
 
 // first bar: File opens the upload window, Clean Model shows its tool, Export Output downloads
 const TABS = ["File", "Clean Model", "Export"];
+const TRIM_OFFSETS = [1, 2, 3, 4, 5]; // the choices of the mm box next to Generate Trimline (mm onto the gum)
 const VIEWS = ["Front View", "Back View", "Top View", "Bottom View", "Left View", "Right View"];
 
 const ACTIVE_COLOR = "#4f8cff";
@@ -35,6 +36,8 @@ export default function TopBar({
   onLowerSelected,
   onCleanMesh,
   onGenerateTrimline,
+  trimOffset, // mm the trimline is moved onto the gum
+  onTrimOffsetChange,
   onTrimModel,
   onExport,
   shownStep, // the step whose result is shown: "clean", "trimline", "trimModel" or null
@@ -146,7 +149,28 @@ export default function TopBar({
                   {t.label}
                 </button>
               );
-            })}
+            }).flatMap((button, i) =>
+              // the mm box sits right after Generate Trimline
+              tools[i].key !== "trimline"
+                ? [button]
+                : [
+                    button,
+                    <select
+                      key="trimOffset"
+                      title="Move the trimline this far onto the gum"
+                      value={trimOffset}
+                      disabled={!!busy}
+                      onChange={(e) => onTrimOffsetChange(Number(e.target.value))}
+                      style={{ ...styles.offsetBox, opacity: busy ? 0.5 : 1 }}
+                    >
+                      {TRIM_OFFSETS.map((mm) => (
+                        <option key={mm} value={mm}>
+                          {mm}mm
+                        </option>
+                      ))}
+                    </select>,
+                  ]
+            )}
           </div>
         )}
 
@@ -330,6 +354,17 @@ const styles = {
     display: "flex",
     alignItems: "center",
     gap: 1,
+  },
+  offsetBox: {
+    height: 28,
+    margin: "0 8px 0 2px",
+    padding: "0 4px",
+    background: "#3a3a3a",
+    color: "white",
+    border: "1px solid #666",
+    borderRadius: 6,
+    fontSize: 14,
+    cursor: "pointer",
   },
   toolButton: {
     height: 34, // must be lower than the height of secondBar

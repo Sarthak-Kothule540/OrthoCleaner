@@ -21,6 +21,7 @@ export default function App() {
   const [results, setResults] = useState(NO_RESULTS);
   const [shownStep, setShownStep] = useState(null); // whose result is shown: "clean", "trimline", "trimModel" or null
   const [busy, setBusy] = useState(null); // the step that is running, or null
+  const [trimOffset, setTrimOffset] = useState(1); // mm the trimline is moved onto the gum (box next to Generate Trimline)
   const [progress, setProgress] = useState(null); // { percent, label } or null
   const [message, setMessage] = useState("");
   const [viewRequest, setViewRequest] = useState(null);
@@ -108,12 +109,16 @@ export default function App() {
     });
 
   // runs one step on the backend with the progress bar; returns the job (with job.files) or null
-  const runStep = async (step, url) => {
+  const runStep = async (step, url, body) => {
     setBusy(step);
     setMessage("");
     setProgress({ percent: 0, label: "Starting..." });
     try {
-      const res = await fetch(`${BACKEND_URL}${url}`, { method: "POST" });
+      const res = await fetch(`${BACKEND_URL}${url}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body || {}),
+      });
       const started = await res.json();
       if (!res.ok) throw new Error(started.message);
       return await waitForJob(`${BACKEND_URL}/api/job/status`);
@@ -180,7 +185,12 @@ export default function App() {
       return;
     }
 
-    const job = await runStep("trimline", "/api/generate-trimline");
+    const job = await runStep("trimline", "/api/generate-trimline", { offsetMm: trimOffset });
+    await showNewTrimline(job);
+  };
+
+  // loads the trimlines a job made and shows them
+  const showNewTrimline = async (job) => {
     try {
       if (!job) return;
       const [u, l] = await loadBoth(job, loadTrimline);
@@ -195,6 +205,16 @@ export default function App() {
     } finally {
       setBusy(null);
     }
+  };
+
+  // ---------------- the mm box next to Generate Trimline ----------------
+  // before the trimline exists it is only remembered; after, the line is moved again at once
+  const handleTrimOffsetChange = async (mm) => {
+    if (busy) return;
+    setTrimOffset(mm);
+    if (!results.trimline) return;
+    const job = await runStep("trimline", "/api/trimline-offset", { offsetMm: mm });
+    await showNewTrimline(job);
   };
 
   // ---------------- Trim Model button ----------------
@@ -326,6 +346,8 @@ export default function App() {
         onLowerSelected={(file) => handleFile("lower", file)}
         onCleanMesh={handleCleanMesh}
         onGenerateTrimline={handleGenerateTrimline}
+        trimOffset={trimOffset}
+        onTrimOffsetChange={handleTrimOffsetChange}
         onTrimModel={handleTrimModel}
         onExport={handleExport}
         shownStep={shownStep}
