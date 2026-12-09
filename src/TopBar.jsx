@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import ProgressBar from "./ProgressBar.jsx";
 import { VIEW_ICONS } from "./viewIcons.jsx";
+import { CleanMeshIcon, GenerateTrimlineIcon, TrimModelIcon } from "./toolIcons.jsx";
 
 // first bar: File opens the upload window, Clean Model shows its tool, Export Output downloads
 const TABS = ["File", "Clean Model", "Export"];
@@ -84,9 +85,9 @@ export default function TopBar({
 
   // the buttons of the Clean Model tab, in order
   const tools = [
-    { key: "clean", label: "Clean Mesh", onClick: onCleanMesh },
-    { key: "trimline", label: "Generate Trimline", onClick: onGenerateTrimline },
-    { key: "trimModel", label: "Trim Model", onClick: onTrimModel },
+    { key: "clean", label: "Clean Mesh", icon: <CleanMeshIcon />, onClick: onCleanMesh },
+    { key: "trimline", label: "Generate Trimline", icon: <GenerateTrimlineIcon />, onClick: onGenerateTrimline },
+    { key: "trimModel", label: "Trim Model", icon: <TrimModelIcon />, onClick: onTrimModel },
   ];
   // black for the running step, or (when nothing runs) the step whose result is shown
   const toolBg = (key) => ((busy ? busy === key : shownStep === key) ? DONE_COLOR : "transparent");
@@ -146,7 +147,8 @@ export default function TopBar({
                   onMouseEnter={toolHoverOn}
                   onMouseLeave={toolHoverOff}
                 >
-                  {t.label}
+                  {t.icon}
+                  <span style={styles.toolLabel}>{t.label}</span>
                 </button>
               );
             }).flatMap((button, i) =>
@@ -302,7 +304,7 @@ const styles = {
   },
   secondBar: {
     position: "relative", // needed to center the progress bar inside this bar
-    height: 44,
+    height: 66, // room for the icon above each button name
     background: "#3b3b3b",
     padding: "0 16px",
     display: "flex",
@@ -355,9 +357,10 @@ const styles = {
     alignItems: "center",
     gap: 1,
   },
-  offsetBox: {
-    height: 28,
-    margin: "0 8px 0 2px",
+    offsetBox: {
+    height: 24,
+    alignSelf: "flex-end", // sits at the bottom of the bar, level with the button names
+    margin: "0 8px 4px 2px",
     padding: "0 4px",
     background: "#3a3a3a",
     color: "white",
@@ -367,15 +370,23 @@ const styles = {
     cursor: "pointer",
   },
   toolButton: {
-    height: 34, // must be lower than the height of secondBar
+    height: 58, // must be lower than the height of secondBar
     minWidth: 64,
-    padding: "0 10px",
+    padding: "2px 10px",
     background: "transparent",
     color: "white",
     border: "none",
     borderRadius: 8,
     cursor: "pointer",
     fontSize: 14,
+    display: "flex",
+    flexDirection: "column", // icon above the name
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 2,
+  },
+  toolLabel: {
+    fontSize: 13,
   },
   thirdBar: {
     minHeight: 56,
@@ -433,6 +444,7 @@ const styles = {
     display: "flex",
     justifyContent: "flex-end",
     gap: 10,
+     marginRight: 55, // bigger number = further left
   },
   cancelButton: {
     padding: "6px 18px",

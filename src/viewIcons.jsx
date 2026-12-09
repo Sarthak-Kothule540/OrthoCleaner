@@ -6,7 +6,7 @@
 // premolars = small point / two cusps, molars = wide with bumpy cusps.
 // (the size of all six icons is set by jawProps)
 // =====================================================================
-const jawProps = { width: 38, height: 32, viewBox: "0 0 40 34" };
+const jawProps = { width: 28, height: 24, viewBox: "0 0 40 34" };
 const flipX = "translate(40 0) scale(-1 1)";
 const flipY = "translate(0 34) scale(1 -1)";
 
