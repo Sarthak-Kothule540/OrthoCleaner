@@ -58,7 +58,7 @@ export default function VisibilityButtons({ showUpper, showLower, hasUpper, hasL
 const styles = {
   panel: {
     position: "absolute",
-    top: 100,
+    top: 150,
     right: 16,
     display: "flex",
     flexDirection: "column",
