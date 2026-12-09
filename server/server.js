@@ -62,7 +62,7 @@ const DATA_FILES = {
 };
 const TRIMLINE_NAME = "Trimline.csv";
 const TRIM_MODEL_NAME = "TrimModel.stl";
-const SEGMENTATION_FOLDER = "Segmentation"; // gum and teeth files from the segmenter
+const SEGMENTATION_FOLDER = "Segmentation"; // OLD sub-folder of the segmenter files: removed when found
 
 // the exes' result files
 const TRIMLINE_FILE = /^trimline\.csv$/i;
@@ -199,12 +199,62 @@ function copyRunFiles(jaw, before, skip = []) {
 }
 
 // removes the trimline-step files (csv / vtk) of an earlier run from D:\OrthoCleanerData\<jaw>\
+// (the segmenter's own files are kept)
 function removeOldLineFiles(jaw) {
   const { dir } = dataPaths(jaw);
   if (!fs.existsSync(dir)) return;
+  const segFiles = readSegmenterList(jaw).map((n) => n.toLowerCase());
   for (const name of fs.readdirSync(dir)) {
+    if (segFiles.includes(name.toLowerCase())) continue;
     if (/\.(csv|vtk)$/i.test(name)) fs.rmSync(path.join(dir, name), { force: true });
   }
+}
+
+// ---------------- Segmenter files, saved straight into D:\OrthoCleanerData\<jaw>\ ----------------
+// The names of the saved segmenter files are listed in D:\Temp\uploads\<jaw>\segmenter-files.json,
+// so the next run (or a new upload) removes exactly those files and nothing else.
+const SEG_LIST_NAME = "segmenter-files.json";
+
+function readSegmenterList(jaw) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(jawPaths(jaw).jawDir, SEG_LIST_NAME), "utf8"));
+  } catch {
+    return [];
+  }
+}
+
+function removeSegmenterFiles(jaw) {
+  const data = dataPaths(jaw);
+  for (const name of readSegmenterList(jaw)) fs.rmSync(path.join(data.dir, name), { force: true });
+  fs.rmSync(path.join(jawPaths(jaw).jawDir, SEG_LIST_NAME), { force: true });
+  fs.rmSync(data.segDir, { recursive: true, force: true }); // the old Segmentation folder is no longer used
+}
+
+// copies every file in the segmenter's Output folder into D:\OrthoCleanerData\<jaw>\.
+// A file named like one of our own files (Upper.stl, Upperclean.stl, Trimline.csv, TrimModel.stl)
+// is saved as Seg_<name>, so it never replaces them.
+function saveSegmenterFiles(jaw) {
+  removeSegmenterFiles(jaw);
+  const data = dataPaths(jaw);
+  fs.mkdirSync(data.dir, { recursive: true });
+  const own = [DATA_FILES[jaw].scan, DATA_FILES[jaw].clean, TRIMLINE_NAME, TRIM_MODEL_NAME].map((n) => n.toLowerCase());
+  const saved = [];
+  const walk = (folder) => {
+    for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+      const full = path.join(folder, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      let name = entry.name;
+      if (own.includes(name.toLowerCase()) || saved.some((n) => n.toLowerCase() === name.toLowerCase())) name = "Seg_" + name;
+      fs.copyFileSync(full, path.join(data.dir, name));
+      saved.push(name);
+    }
+  };
+  walk(jawPaths(jaw).outputDir);
+  fs.writeFileSync(path.join(jawPaths(jaw).jawDir, SEG_LIST_NAME), JSON.stringify(saved));
+  return saved;
 }
 
 // ---------------- Upload ----------------
@@ -239,8 +289,8 @@ app.post("/api/upload", upload.single("file"), (req, res) => {
   }
   const data = dataPaths(type);
   for (const old of [data.clean, data.trimline, data.trimModel]) fs.rmSync(old, { force: true });
+  removeSegmenterFiles(type);
   removeOldLineFiles(type);
-  fs.rmSync(data.segDir, { recursive: true, force: true });
 
   // keep a copy of the uploaded scan: D:\OrthoCleanerData\upper\Upper.stl
   fs.mkdirSync(data.dir, { recursive: true });
@@ -387,7 +437,7 @@ async function runClean() {
 
     // old trimline / trim model results belong to the old scan
     for (const old of [data.trimline, data.trimModel]) fs.rmSync(old, { force: true });
-    fs.rmSync(data.segDir, { recursive: true, force: true });
+    removeSegmenterFiles(jaw);
     removeOldLineFiles(jaw);
 
     files[jaw] = dataUrl(data.clean);
@@ -448,12 +498,9 @@ async function runTrimline(mm) {
     await runSegmenterExe(jaw);
     finished++;
 
-    // save the segmenter files: D:\OrthoCleanerData\upper\Segmentation\
-    const { outputDir } = jawPaths(jaw);
-    const { segDir } = dataPaths(jaw);
-    fs.rmSync(segDir, { recursive: true, force: true });
-    fs.cpSync(outputDir, segDir, { recursive: true });
-    console.log(`[${jaw} segmenter] files saved in ${segDir}`);
+    // save the segmenter files straight into D:\OrthoCleanerData\upper\ (no sub-folder)
+    const saved = saveSegmenterFiles(jaw);
+    console.log(`[${jaw} segmenter] saved in ${dataPaths(jaw).dir}: ${saved.join(", ")}`);
   }
 
   // ----- GeometryKernel.exe GenerateTrimline, ONE call for both jaws -----
@@ -600,4 +647,4 @@ app.use((err, req, res, next) => {
   res.status(400).json({ message: err.message });
 });
 
-app.listen(PORT, () => console.log(`OrthoCleaner backend running on http://localhost:${PORT}  (version 9 Dec b: mm box shown, exe trimline used)`));
+app.listen(PORT, () => console.log(`OrthoCleaner backend running on http://localhost:${PORT}  (version 9 Dec c: segmenter files in jaw folder, mm box shown)`));
