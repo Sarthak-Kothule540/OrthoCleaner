@@ -180,8 +180,8 @@ export default function App() {
   // ---------------- Generate Trimline button (segmenter, then trimline exe) ----------------
   const handleGenerateTrimline = async () => {
     if (busy || showIfDone("trimline")) return;
-    if (!results.clean) {
-      setMessage("Please run Clean Mesh first");
+    if(!upper.geo || !lower.geo){
+      setMessage("Please upload both Upper and Lower scan models first");
       return;
     }
 

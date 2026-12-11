@@ -21,6 +21,11 @@ const app = express();
 // =====================================================================
 // CONFIG: all paths are here, in one place (the same exes as the Segmentation app)
 // =====================================================================
+// folder names of the jaws (inside D:\Temp\uploads\ and D:\OrthoCleanerData\)
+const JAW_FOLDERS = {
+  upper: "Upper",
+  lower: "Lower",
+};
 
 // 5175, so it can run next to the Segmentation app backend (5174)
 const PORT = Number(process.env.PORT) || 5175;
@@ -30,6 +35,9 @@ const GEOMETRY_KERNEL_EXE = process.env.CLEAN_EXE || "C:/Release/GeometryKernel.
 
 // teeth segmenter (runs before Generate Trimline, once for each jaw)
 const SEGMENTER_EXE = process.env.SEGMENTER_EXE || "C:/AutomaticTeethSegmenter/AutomaticTeethSegmenter.exe";
+
+// third argument of GenerateTrimline: a string, the exe converts it to a double
+const TRIMLINE_ARG = process.env.TRIMLINE_ARG || "4";
 
 // first argument of GeometryKernel.exe: which job it should do
 const COMMANDS = {
@@ -75,7 +83,7 @@ const BACKUP_DIR_NAME = "Original";
 const TRIM_OFFSETS = [1, 2, 3, 4, 5];
 // false = the box is shown, but the exe's own trimline is used unchanged (until the new exe comes).
 // Set to true to move the line onto the gum again.
-const APPLY_TRIM_OFFSET = false;
+const APPLY_TRIM_OFFSET = true;
 
 // =====================================================================
 
@@ -83,7 +91,8 @@ app.use(cors());
 app.use(express.json({ limit: "20mb" })); // needed to receive the edited trimline
 
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-for (const jaw of JAWS) fs.mkdirSync(path.join(DATA_DIR, jaw), { recursive: true });
+// for (const jaw of JAWS) fs.mkdirSync(path.join(DATA_DIR, jaw), { recursive: true });
+for (const jaw of JAWS) fs.mkdirSync(path.join(DATA_DIR, JAW_FOLDERS[jaw]), { recursive: true });
 
 // lets the browser download files from the working folder and the data folder
 app.use("/files", express.static(UPLOAD_DIR));
@@ -93,7 +102,8 @@ app.use("/data", express.static(DATA_DIR));
 // The jaw folder ENDS WITH A BACKSLASH (D:\Temp\uploads\upper\),
 // because GeometryKernel.exe adds "Output\" to it without a separator.
 function jawPaths(jaw) {
-  const jawDir = path.join(UPLOAD_DIR, jaw) + path.sep; // D:\Temp\uploads\upper\
+  // const jawDir = path.join(UPLOAD_DIR, jaw) + path.sep; // D:\Temp\uploads\upper\
+  const jawDir = path.join(UPLOAD_DIR, JAW_FOLDERS[jaw]) + path.sep; // D:\Temp\uploads\Upper\
   const name = path.parse(JAW_FILES[jaw]).name; // Upper
   return {
     jawDir,
@@ -106,7 +116,8 @@ function jawPaths(jaw) {
 
 // The saved files of one jaw in D:\OrthoCleanerData\<jaw>\
 function dataPaths(jaw) {
-  const dir = path.join(DATA_DIR, jaw);
+  // const dir = path.join(DATA_DIR, jaw);
+  const dir = path.join(DATA_DIR, JAW_FOLDERS[jaw]); // D:\OrthoCleanerData\Upper
   return {
     dir,
     scan: path.join(dir, DATA_FILES[jaw].scan), // D:\OrthoCleanerData\upper\Upper.stl
@@ -334,10 +345,23 @@ function runExe(exePath, args, tag) {
 // GeometryKernel.exe <command> D:/Temp/uploads/  (ONE call for both jaws).
 // The exe can print "FAILED ..." or return an error code even when it worked,
 // so the error is only returned here; success is decided by the result files.
-async function runGeometryKernel(command) {
+// async function runGeometryKernel(command) {
+//   console.time(`[${command}] EXE execution time`);
+//   try {
+//     await runExe(GEOMETRY_KERNEL_EXE, [command, EXE_WORK_DIR], command);
+//     return null;
+//   } catch (err) {
+//     if (/^Exe not found/.test(err.message)) throw err; // nothing could run
+//     return err;
+//   } finally {
+//     console.timeEnd(`[${command}] EXE execution time`);
+//   }
+// }
+
+async function runGeometryKernel(command, extraArgs = []) {
   console.time(`[${command}] EXE execution time`);
   try {
-    await runExe(GEOMETRY_KERNEL_EXE, [command, EXE_WORK_DIR], command);
+    await runExe(GEOMETRY_KERNEL_EXE, [command, EXE_WORK_DIR, ...extraArgs], command);
     return null;
   } catch (err) {
     if (/^Exe not found/.test(err.message)) throw err; // nothing could run
@@ -482,25 +506,49 @@ function readOffset(req) {
   return TRIM_OFFSETS.includes(mm) ? mm : TRIM_OFFSETS[0];
 }
 
-async function runTrimline(mm) {
+// async function runTrimline(mm) {
+//   checkUploaded();
+  
+
+//   const totalSteps = JAWS.length + 1;
+//   let finished = 0;
+
+//   // ----- AutomaticTeethSegmenter.exe, each jaw -----
+//   for (const jaw of JAWS) {
+//     job.label = `Segmenting ${jaw} jaw...`;
+//     job.percent = Math.round((finished / totalSteps) * 100);
+//     await runSegmenterExe(jaw);
+//     finished++;
+
+//     // save the segmenter files straight into D:\OrthoCleanerData\upper\ (no sub-folder)
+//     const saved = saveSegmenterFiles(jaw);
+//     console.log(`[${jaw} segmenter] saved in ${dataPaths(jaw).dir}: ${saved.join(", ")}`);
+//   }
+
+
+// after
+async function runTrimline(mm, skipSegmenter = false) {
   checkUploaded();
-  for (const jaw of JAWS) {
-    if (!fs.existsSync(dataPaths(jaw).clean)) throw new Error("Please run Clean Mesh first");
-  }
 
   const totalSteps = JAWS.length + 1;
   let finished = 0;
 
-  // ----- AutomaticTeethSegmenter.exe, each jaw -----
-  for (const jaw of JAWS) {
-    job.label = `Segmenting ${jaw} jaw...`;
-    job.percent = Math.round((finished / totalSteps) * 100);
-    await runSegmenterExe(jaw);
-    finished++;
+  // when only the distance changed, the segmenter files already exist
+  const canSkip = skipSegmenter && JAWS.every((jaw) => fs.existsSync(jawPaths(jaw).outputDir));
 
-    // save the segmenter files straight into D:\OrthoCleanerData\upper\ (no sub-folder)
-    const saved = saveSegmenterFiles(jaw);
-    console.log(`[${jaw} segmenter] saved in ${dataPaths(jaw).dir}: ${saved.join(", ")}`);
+  // ----- AutomaticTeethSegmenter.exe, each jaw -----
+  if (canSkip) {
+    finished = JAWS.length;
+  } else {
+    for (const jaw of JAWS) {
+      job.label = `Segmenting ${jaw} jaw...`;
+      job.percent = Math.round((finished / totalSteps) * 100);
+      await runSegmenterExe(jaw);
+      finished++;
+
+      const saved = saveSegmenterFiles(jaw);
+      console.log(`[${jaw} segmenter] saved in ${dataPaths(jaw).dir}: ${saved.join(", ")}`);
+    }
   }
 
   // ----- GeometryKernel.exe GenerateTrimline, ONE call for both jaws -----
@@ -508,7 +556,9 @@ async function runTrimline(mm) {
   job.percent = Math.round((finished / totalSteps) * 100);
   const before = {};
   for (const jaw of JAWS) before[jaw] = snapshotFiles(jawPaths(jaw).jawDir);
-  const failure = await runGeometryKernel(COMMANDS.trimline);
+  // const failure = await runGeometryKernel(COMMANDS.trimline);
+  // const failure = await runGeometryKernel(COMMANDS.trimline, [TRIMLINE_ARG]);
+  const failure = await runGeometryKernel(COMMANDS.trimline, [String(mm)]);
 
   const files = {};
   for (const jaw of JAWS) {
@@ -532,8 +582,8 @@ async function runTrimline(mm) {
   if (failure) console.warn("[GenerateTrimline] the exe reported a failure, but Trimline.csv exists, so it is accepted.");
 
   // move each line the chosen mm onto the gum
-  job.label = `Moving trimline ${mm} mm onto the gum...`;
-  for (const jaw of JAWS) files[jaw] = applyTrimOffset(jaw, mm);
+  // job.label = `Moving trimline ${mm} mm onto the gum...`;
+  // for (const jaw of JAWS) files[jaw] = applyTrimOffset(jaw, mm);
   return files; // { upper: "/data/upper/Trimline.csv", lower: ... }
 }
 
@@ -543,15 +593,21 @@ app.post("/api/generate-trimline", (req, res) => {
 });
 
 // another mm chosen after the trimline was made: move the exe's line again
+// app.post("/api/trimline-offset", (req, res) => {
+//   const mm = readOffset(req);
+//   startJob(res, "Trimline offset", async () => {
+//     checkUploaded();
+//     job.label = `Moving trimline ${mm} mm onto the gum...`;
+//     const files = {};
+//     for (const jaw of JAWS) files[jaw] = applyTrimOffset(jaw, mm);
+//     return files;
+//   });
+// });
+
+
 app.post("/api/trimline-offset", (req, res) => {
   const mm = readOffset(req);
-  startJob(res, "Trimline offset", async () => {
-    checkUploaded();
-    job.label = `Moving trimline ${mm} mm onto the gum...`;
-    const files = {};
-    for (const jaw of JAWS) files[jaw] = applyTrimOffset(jaw, mm);
-    return files;
-  });
+  startJob(res, "Generate Trimline", () => runTrimline(mm, true));
 });
 
 // ---------------- Trim Model ----------------

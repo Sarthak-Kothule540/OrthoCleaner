@@ -14,7 +14,7 @@ const fs = require("fs");
 
 const WELD = 1e4; // corners closer than 0.0001 mm count as the same point
 const LINE_STEP = 0.1; // the trimline is sampled every 0.1 mm
-const MIN_PIECE = 0.05;
+const MIN_PIECE = 0.01;
 const MAX_BAND = 1.5; // widest band (mm) tried around the line when it does not lie exactly on the scan // pieces smaller than 5% of the scan are ignored when finding the teeth side
 
 // ---------------- reading ----------------
